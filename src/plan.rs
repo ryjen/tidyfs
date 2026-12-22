@@ -543,7 +543,8 @@ fn print_plan(
     let allowed_bytes: u64 = allowed.iter().map(|c| c.size_bytes).sum();
 
     println!("scan_id: {scan_id}");
-    println!("scan_root: {}", scan_root.display());
+    let root_text = util::terminal_safe(&scan_root.to_string_lossy());
+    println!("scan_root: {root_text}");
     println!("risk_threshold: {max_risk}");
     println!(
         "include_adapters: {}",
@@ -578,7 +579,7 @@ fn print_plan(
                     "  {:>10}  {} indexed items in {} (summary only)",
                     util::format_bytes(summary.bytes),
                     summary.count,
-                    parent.display()
+                    util::terminal_safe(&parent.to_string_lossy())
                 );
                 represented += summary.count;
                 print_details(c);
@@ -620,7 +621,7 @@ fn print_candidate(c: &PlannedCandidate) {
     println!(
         "  {:>10}  {}",
         util::format_bytes(c.size_bytes),
-        c.path.display()
+        util::terminal_safe(&c.path.to_string_lossy())
     );
     print_details(c);
 }
