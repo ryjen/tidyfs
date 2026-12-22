@@ -105,6 +105,11 @@ pub fn print_top(database: &Database, query: TopQuery, json: bool) -> Result<()>
     Ok(())
 }
 
+fn read_count(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<u64> {
+    let value: i64 = row.get(column)?;
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
+}
+
 fn load_rows(database: &Database, scan_id: i64) -> Result<Vec<TopRow>> {
     let mut stmt = database.connection().prepare(
         r#"
@@ -118,11 +123,11 @@ fn load_rows(database: &Database, scan_id: i64) -> Result<Vec<TopRow>> {
         .query_map(params![scan_id], |row| {
             Ok(TopRow {
                 path: PathBuf::from(row.get::<_, String>(0)?),
-                allocated_size: row.get(1)?,
-                total_size: row.get(2)?,
-                file_count: row.get(3)?,
-                dir_count: row.get(4)?,
-                symlink_count: row.get(5)?,
+                allocated_size: read_count(row, 1)?,
+                total_size: read_count(row, 2)?,
+                file_count: read_count(row, 3)?,
+                dir_count: read_count(row, 4)?,
+                symlink_count: read_count(row, 5)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
