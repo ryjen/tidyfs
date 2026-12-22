@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 use walkdir::{DirEntry, WalkDir};
 
 #[cfg(unix)]
@@ -85,9 +86,14 @@ enum ScanMessage {
     },
 }
 
+fn progress_due(elapsed: Duration) -> bool {
+    elapsed >= Duration::from_secs(2)
+}
+
 pub fn scan_path(database: &mut Database, root: &Path, options: ScanOptions) -> Result<ScanResult> {
     path_text(root).context("scan root cannot be represented losslessly in the SQLite index")?;
 
+    let mut last_progress = Instant::now();
     let started_at = util::unix_now();
     let root_dev = fs::symlink_metadata(root)
         .ok()
@@ -148,7 +154,16 @@ pub fn scan_path(database: &mut Database, root: &Path, options: ScanOptions) -> 
 
         drop(sender);
 
-        for message in receiver {
+        loop {
+            if progress_due(last_progress.elapsed()) {
+                eprintln!("Scanning: {entries} entries indexed, {errors} errors");
+                last_progress = Instant::now();
+            }
+            let message = match receiver.recv_timeout(Duration::from_secs(1)) {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             match message {
                 ScanMessage::Entry(record) => {
                     aggregate_record(root, &record, &mut aggregations);
@@ -666,6 +681,14 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
     use walkdir::WalkDir;
+
+    #[test]
+    fn short_scans_stay_quiet_until_the_progress_interval() {
+        use std::time::Duration;
+
+        assert!(!super::progress_due(Duration::from_millis(1999)));
+        assert!(super::progress_due(Duration::from_secs(2)));
+    }
 
     #[test]
     fn one_file_system_rejects_entry_from_a_different_device() {

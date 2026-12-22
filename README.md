@@ -293,6 +293,12 @@ Default local state:
 ~/.local/share/tidyfs/quarantine/
 ```
 
+## Scan progress and plan summaries
+
+During parallel traversal, `scan` reports indexed entries and errors on stderr at most every two seconds. Short scans stay quiet and stdout retains its usual result fields.
+
+The human-readable `plan` groups two or more direct siblings when every indexed child is an allowed, reversible file or directory with the same rule, risk, action and reason. Scan errors, AI evidence, missing children or mixed decisions keep rows separate. A summary counts as one displayed row toward `--limit`. Totals and omitted counts still refer to individual candidates. A group grants no permission to remove its parent. Use `clean --dry-run` to inspect individual actions.
+
 ## Parallel scanning
 
 The scanner parallelizes immediate child subtrees while keeping SQLite writes serialized:

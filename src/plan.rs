@@ -165,6 +165,7 @@ pub fn run_plan(database: &mut Database, query: PlanQuery) -> Result<()> {
             .then_with(|| a.rule_id.cmp(&b.rule_id))
     });
 
+    let summaries = directory_summaries(database.connection(), scan.id, &candidates)?;
     persist_plan(database, scan.id, &candidates, ai_enabled, &evidence)?;
 
     print_plan(
@@ -172,6 +173,7 @@ pub fn run_plan(database: &mut Database, query: PlanQuery) -> Result<()> {
         &scan.root_path,
         query.max_risk,
         &candidates,
+        &summaries,
         query.include_blocked,
         query.limit,
         ai_enabled,
@@ -444,12 +446,92 @@ fn persist_plan(
     Ok(())
 }
 
+struct DirectorySummary {
+    count: usize,
+    bytes: u64,
+}
+
+// Match the whole indexed child set, never just the visible page of the plan.
+// The directory itself is not a new candidate or an instruction to remove it.
+fn directory_summaries<'a>(
+    connection: &rusqlite::Connection,
+    scan_id: i64,
+    candidates: &'a [PlannedCandidate],
+) -> Result<BTreeMap<&'a Path, DirectorySummary>> {
+    let mut groups: BTreeMap<&Path, Vec<&PlannedCandidate>> = BTreeMap::new();
+    for candidate in candidates {
+        if candidate.path.is_absolute() {
+            if let Some(parent) = candidate.path.parent() {
+                groups.entry(parent).or_default().push(candidate);
+            }
+        }
+    }
+
+    let mut summaries = BTreeMap::new();
+    let errors: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scan_errors WHERE scan_id = ?1)",
+        [scan_id],
+        |row| row.get(0),
+    )?;
+    if errors {
+        return Ok(summaries);
+    }
+
+    let mut children = connection.prepare(
+        "SELECT path, entry_type FROM entries WHERE scan_id = ?1 AND parent_path = ?2",
+    )?;
+    for (parent, group) in groups {
+        if group.len() < 2 {
+            continue;
+        }
+        let first = group[0];
+        if group.iter().any(|item| {
+            item.blocked
+                || !item.reversible
+                || item.ai.is_some()
+                || item.rule_id != first.rule_id
+                || item.risk != first.risk
+                || item.action_type != first.action_type
+                || item.reason != first.reason
+        }) {
+            continue;
+        }
+
+        let mut remaining: std::collections::BTreeSet<_> =
+            group.iter().map(|item| item.path.as_path()).collect();
+        if remaining.len() != group.len() {
+            continue;
+        }
+        let mut rows = children.query(params![scan_id, parent.to_str()])?;
+        let mut complete = true;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let kind: String = row.get(1)?;
+            if !matches!(kind.as_str(), "file" | "dir") || !remaining.remove(Path::new(&path)) {
+                complete = false;
+                break;
+            }
+        }
+        if complete && remaining.is_empty() {
+            summaries.insert(
+                parent,
+                DirectorySummary {
+                    count: group.len(),
+                    bytes: group.iter().map(|item| item.size_bytes).sum(),
+                },
+            );
+        }
+    }
+    Ok(summaries)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn print_plan(
     scan_id: i64,
     scan_root: &Path,
     max_risk: Risk,
     candidates: &[PlannedCandidate],
+    summaries: &BTreeMap<&Path, DirectorySummary>,
     include_blocked: bool,
     limit: usize,
     ai_enabled: bool,
@@ -480,14 +562,35 @@ fn print_plan(
     if allowed.is_empty() {
         println!("  none");
     } else {
-        for c in allowed.iter().take(limit) {
-            print_candidate(c);
+        let mut shown = std::collections::BTreeSet::new();
+        let mut displayed = 0;
+        let mut represented = 0;
+        for c in &allowed {
+            if displayed == limit {
+                break;
+            }
+            let group = c.path.parent().and_then(|p| summaries.get_key_value(p));
+            if let Some((parent, summary)) = group {
+                if !shown.insert(parent) {
+                    continue;
+                }
+                println!(
+                    "  {:>10}  {} indexed items in {} (summary only)",
+                    util::format_bytes(summary.bytes),
+                    summary.count,
+                    parent.display()
+                );
+                represented += summary.count;
+                print_details(c);
+            } else {
+                print_candidate(c);
+                represented += 1;
+            }
+            displayed += 1;
         }
-        if allowed.len() > limit {
-            println!(
-                "  ... {} more allowed candidates omitted",
-                allowed.len() - limit
-            );
+        if represented < allowed.len() {
+            let omitted = allowed.len() - represented;
+            println!("  ... {omitted} more allowed candidates omitted");
         }
     }
 
@@ -519,6 +622,10 @@ fn print_candidate(c: &PlannedCandidate) {
         util::format_bytes(c.size_bytes),
         c.path.display()
     );
+    print_details(c);
+}
+
+fn print_details(c: &PlannedCandidate) {
     println!("           Rule: {}", c.rule_id);
     println!("           Label: {}", c.rule_label);
     println!("           Risk: {}", c.risk);
@@ -588,6 +695,39 @@ mod tests {
             blocked_reason: None,
             ai: None,
         }
+    }
+
+    #[test]
+    fn directory_summary_requires_complete_uniform_coverage() -> Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE entries(scan_id, parent_path, path, entry_type);
+             CREATE TABLE scan_errors(scan_id);
+             INSERT INTO entries VALUES (1, '/cache', '/cache/a', 'file'),
+                                        (1, '/cache', '/cache/b', 'file');",
+        )?;
+        let mut items = [
+            planned("/cache/a", Risk::Low, "cache"),
+            planned("/cache/b", Risk::Low, "cache"),
+        ];
+        let groups = directory_summaries(&db, 1, &items)?;
+        let group = &groups[Path::new("/cache")];
+        assert_eq!((group.count, group.bytes), (2, 2048));
+        items[1].blocked = true;
+        assert!(directory_summaries(&db, 1, &items)?.is_empty());
+        items[1].blocked = false;
+        items[1].risk = Risk::Medium;
+        assert!(directory_summaries(&db, 1, &items)?.is_empty());
+        items[1].risk = Risk::Low;
+        db.execute("INSERT INTO scan_errors VALUES (1)", [])?;
+        assert!(directory_summaries(&db, 1, &items)?.is_empty());
+        db.execute("DELETE FROM scan_errors", [])?;
+        db.execute(
+            "INSERT INTO entries VALUES (1, '/cache', '/cache/other', 'file')",
+            [],
+        )?;
+        assert!(directory_summaries(&db, 1, &items)?.is_empty());
+        Ok(())
     }
 
     #[test]
