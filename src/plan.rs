@@ -477,9 +477,8 @@ fn directory_summaries<'a>(
         return Ok(summaries);
     }
 
-    let mut children = connection.prepare(
-        "SELECT path, entry_type FROM entries WHERE scan_id = ?1 AND parent_path = ?2",
-    )?;
+    let mut children = connection
+        .prepare("SELECT path, entry_type FROM entries WHERE scan_id = ?1 AND parent_path = ?2")?;
     for (parent, group) in groups {
         if group.len() < 2 {
             continue;
