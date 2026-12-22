@@ -327,7 +327,7 @@ mod migration_tests {
             "tidyfs-sqlite-legacy-{}-{nonce}",
             std::process::id()
         ));
-        std::fs::create_dir_all(&root)?;
+        std::fs::create_dir(&root)?;
         let temporary = TemporaryLegacyStore(root);
         let database_path = temporary.0.join("state.db");
 
