@@ -96,7 +96,12 @@ fn report_progress(output: &mut Option<impl Write>, entries: u64, errors: u64) {
         return;
     };
     // A closed diagnostic stream must never interrupt the scan transaction.
-    if writeln!(writer, "Scanning: {entries} entries indexed, {errors} errors").is_err() {
+    if writeln!(
+        writer,
+        "Scanning: {entries} entries indexed, {errors} errors"
+    )
+    .is_err()
+    {
         *output = None;
     }
 }
