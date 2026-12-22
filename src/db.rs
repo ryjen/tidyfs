@@ -275,7 +275,6 @@ fn ensure_action_column(connection: &Connection, column: &str, definition: &str)
     Ok(())
 }
 
-
 #[cfg(test)]
 mod migration_tests {
     use super::*;
@@ -374,20 +373,31 @@ mod migration_tests {
         // Reopen from disk to exercise persisted WAL/schema compatibility, not
         // just an in-memory statement or newly initialized database.
         let reopened = Database::open(&database_path)?;
-        let (path, quarantined_path, action, size, status, digest, identity):
-            (String, String, String, i64, String, Option<String>, Option<String>) =
-            reopened.connection().query_row(
-                "SELECT original_path, quarantine_path, action_type, size_bytes,
+        let (path, quarantined_path, action, size, status, digest, identity): (
+            String,
+            String,
+            String,
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+        ) = reopened.connection().query_row(
+            "SELECT original_path, quarantine_path, action_type, size_bytes,
                         status, payload_sha256, identity_version
                  FROM actions WHERE id = ?1",
-                params![LEGACY_ACTION_ID],
-                |row| {
-                    Ok((
-                        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
-                        row.get(4)?, row.get(5)?, row.get(6)?,
-                    ))
-                },
-            )?;
+            params![LEGACY_ACTION_ID],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )?;
         assert_eq!(path, LEGACY_ORIGINAL_PATH);
         assert_eq!(quarantined_path, LEGACY_QUARANTINE_PATH);
         assert_eq!(action, LEGACY_ACTION_TYPE);
@@ -404,7 +414,9 @@ mod migration_tests {
         assert_eq!(interrupted_status, RECOVERY_STATUS);
 
         let integrity: String =
-            reopened.connection().query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+            reopened
+                .connection()
+                .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
         assert_eq!(integrity, INTEGRITY_OK);
         Ok(())
     }
