@@ -418,3 +418,42 @@ fn scan_reports_invalid_utf8_names_without_lossy_indexing() {
         b"second"
     );
 }
+
+#[test]
+fn plan_summarizes_only_complete_sibling_sets_without_changing_authority() {
+    let sandbox = Sandbox::new("summary");
+    let dir = sandbox.scan_root.join("module\nname");
+    fs::create_dir(&dir).unwrap();
+    for name in ["a.pyc", "b.pyc"] {
+        fs::write(dir.join(name), b"bytecode").unwrap();
+    }
+    let scan = || assert_success(&sandbox.run(&["scan", sandbox.scan_root.to_str().unwrap()]));
+    scan();
+    let output = sandbox.run(&["plan", "--safe", "--limit", "1"]);
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("2 indexed items in "), "{text}");
+    assert!(text.contains("module\\u{a}name (summary only)"));
+    assert!(!text.contains("more allowed candidates omitted"));
+
+    let db = sandbox.connection();
+    let mut stmt = db
+        .prepare("SELECT path FROM cleanup_candidates WHERE blocked = 0 ORDER BY path")
+        .unwrap();
+    let paths = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(PathBuf::from(&paths[0]), dir.join("a.pyc"));
+    assert_eq!(PathBuf::from(&paths[1]), dir.join("b.pyc"));
+
+    fs::write(dir.join("keep.txt"), b"keep").unwrap();
+    scan();
+    let expanded = sandbox.run(&["plan", "--safe"]);
+    assert_success(&expanded);
+    let text = String::from_utf8(expanded.stdout).unwrap();
+    assert!(!text.contains("summary only"));
+    assert!(text.contains("a.pyc") && text.contains("b.pyc"));
+}
