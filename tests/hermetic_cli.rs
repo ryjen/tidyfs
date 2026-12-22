@@ -225,15 +225,17 @@ fn top_json_is_a_versioned_read_only_report_over_an_existing_scan() {
     assert!(rows[0]["total_size_bytes"].as_u64().is_some());
     assert!(rows[0]["file_count"].as_u64().is_some());
 
-    let schema: serde_json::Value = serde_json::from_str(include_str!(
-        "../schemas/tidyfs-cli-top-v1.schema.json"
-    ))
-    .expect("published top schema must be valid JSON");
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../schemas/tidyfs-cli-top-v1.schema.json"))
+            .expect("published top schema must be valid JSON");
     assert_eq!(schema["$id"], "urn:tidyfs:cli:top:v1");
     assert_eq!(schema["properties"]["schema"]["const"], value["schema"]);
     assert_eq!(schema["properties"]["command"]["const"], value["command"]);
     assert_eq!(schema["additionalProperties"], false);
-    assert_eq!(schema["properties"]["rows"]["items"]["additionalProperties"], false);
+    assert_eq!(
+        schema["properties"]["rows"]["items"]["additionalProperties"],
+        false
+    );
 
     assert_eq!(fs::read(&artifact).expect("read after top"), before);
     let actions: i64 = sandbox

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:tidyfs:cli:top:v1",
   "title": "TidyFS top CLI result v1",
-  "description": "Read-only directory aggregation over an existing completed scan. This report carries no cleanup authority.",
+  "description": "Read-only directory aggregation over the selected scan. This report carries no cleanup authority.",
   "type": "object",
   "additionalProperties": false,
   "required": [
