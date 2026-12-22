@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Transaction};
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -90,9 +91,20 @@ fn progress_due(elapsed: Duration) -> bool {
     elapsed >= Duration::from_secs(2)
 }
 
+fn report_progress(output: &mut Option<impl Write>, entries: u64, errors: u64) {
+    let Some(writer) = output.as_mut() else {
+        return;
+    };
+    // A closed diagnostic stream must never interrupt the scan transaction.
+    if writeln!(writer, "Scanning: {entries} entries indexed, {errors} errors").is_err() {
+        *output = None;
+    }
+}
+
 pub fn scan_path(database: &mut Database, root: &Path, options: ScanOptions) -> Result<ScanResult> {
     path_text(root).context("scan root cannot be represented losslessly in the SQLite index")?;
 
+    let mut progress = Some(io::stderr());
     let mut last_progress = Instant::now();
     let started_at = util::unix_now();
     let root_dev = fs::symlink_metadata(root)
@@ -155,8 +167,8 @@ pub fn scan_path(database: &mut Database, root: &Path, options: ScanOptions) -> 
         drop(sender);
 
         loop {
-            if progress_due(last_progress.elapsed()) {
-                eprintln!("Scanning: {entries} entries indexed, {errors} errors");
+            if progress.is_some() && progress_due(last_progress.elapsed()) {
+                report_progress(&mut progress, entries, errors);
                 last_progress = Instant::now();
             }
             let message = match receiver.recv_timeout(Duration::from_secs(1)) {
@@ -688,6 +700,31 @@ mod tests {
 
         assert!(!super::progress_due(Duration::from_millis(1999)));
         assert!(super::progress_due(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn broken_progress_stream_is_disabled_after_one_attempt() {
+        use std::io::{self, Write};
+
+        struct BrokenPipe(usize);
+
+        impl Write for BrokenPipe {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                self.0 += 1;
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut pipe = BrokenPipe(0);
+        let mut output = Some(&mut pipe);
+        super::report_progress(&mut output, 10, 0);
+        assert!(output.is_none());
+        super::report_progress(&mut output, 20, 0);
+        assert_eq!(pipe.0, 1);
     }
 
     #[test]
