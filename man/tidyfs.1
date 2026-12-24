@@ -1,4 +1,4 @@
-.TH TIDYFS 1 "September 2026" "tidyfs" "User Commands"
+.TH TIDYFS 1 "December 2026" "tidyfs" "User Commands"
 .SH NAME
 tidyfs \- conservative filesystem cleanup and disk-usage intelligence
 .SH SYNOPSIS
@@ -37,7 +37,7 @@ to avoid crossing device boundaries,
 .B --include-pseudo
 to include Linux pseudo-filesystems, and
 .BI --jobs " N"
-to select scanner concurrency.
+to select scanner concurrency. During parallel traversal, long scans report progress on standard error. If writing progress fails, scanning continues.
 .TP
 .B classify
 Run deterministic classification for an existing or latest completed scan. Use
@@ -60,7 +60,7 @@ for a versioned read-only machine document.
 Explain a path from deterministic classifications and stored advisory AI evidence. Stored evidence is revalidated for freshness before use.
 .TP
 .B plan
-Build and persist a cleanup plan from deterministic policy. Optional AI enrichment may make already-eligible candidates more conservative but cannot widen eligibility or authority.
+Build and persist a cleanup plan from deterministic policy. A summary of matching indexed siblings counts as one displayed row and does not authorize removing the parent. Optional AI enrichment may make already-eligible candidates more conservative but cannot widen eligibility or authority.
 .TP
 .B recommend
 Ask a numeric loopback AI gateway to select a read-only subset of an existing deterministic plan for a target reclaim size. Recommendations do not mutate the plan or authorize cleanup.
@@ -108,15 +108,15 @@ writes one JSON document using schema
 .B tidyfs.cli.adapters/v1
 to standard output. The document contains the command name and the ordered adapter inspection results. Suggested cleanup commands are labeled as non-executable advice in this schema and do not grant mutation authority. This machine format does not initialize or migrate the TidyFS state database. Adapter preview commands may still perform the documented read-only external inspection when their executables are present on PATH.
 .PP
-The source distribution publishes the adapters machine contract as
-.I schemas/tidyfs-cli-adapters-v1.schema.json .
+The installed adapters schema is
+.I share/tidyfs/schemas/tidyfs-cli-adapters-v1.schema.json .
 .PP
 .B top --format json
 writes one
 .B tidyfs.cli.top/v1
-document with the scan id/root, optional filter root, and bounded directory rows. Size fields are unsigned integer bytes, not formatted text; this mode uses existing indexed facts and does not write cleanup actions. The source schema is
-.I schemas/tidyfs-cli-top-v1.schema.json .
-This extension is not part of the immutable v0.7.0 binary distribution. The schema must be shipped with a future public binary release before that release advertises stable automation support.
+document with the scan id/root, optional filter root, and bounded directory rows. Size fields are unsigned integer bytes, not formatted text; this mode uses existing indexed facts and does not write cleanup actions. The installed top schema is
+.I share/tidyfs/schemas/tidyfs-cli-top-v1.schema.json .
+These paths are relative to the installation prefix. The v0.7.0 archive predates both reports.
 .PP
 Other command output remains pre-1.0 human-oriented text unless explicitly documented as a stable machine contract. Diagnostics and recovery warnings are written to standard error. Commands do not treat piped input or machine-format selection as approval or mutation authority.
 .SH EXIT STATUS

@@ -51,7 +51,7 @@ Implemented:
 - deterministic goal-plan freshness binding and reclaim-byte calculation
 - optional versioned live-model quality evaluation harness
 - standalone Nix flake package/app/check/dev-shell contract
-- tag-driven Linux release packaging with deterministic archive contents and SHA-256 verification
+- Linux release packaging with deterministic archive contents and SHA-256 verification
 - coverage-guided fuzzing of bounded AI trust boundaries
 - no permanent deletion
 
@@ -209,7 +209,7 @@ tidyfs scan ~/src
 tidyfs top --format json --limit 20 --depth 2
 ```
 
-`tidyfs top --format json` emits exactly one `tidyfs.cli.top/v1` document with the selected scan identity and root, optional filter root, and directory rows. Byte counts are exact integers; human-friendly units are confined to the default text output. JSON formatting does not grant cleanup authority, execute actions, or modify indexed filesystem facts. Its source schema is [`schemas/tidyfs-cli-top-v1.schema.json`](schemas/tidyfs-cli-top-v1.schema.json). Binary consumers must not assume this **unreleased** contract exists in the immutable v0.7.0 artifact; public schema packaging is a separate release requirement tracked in #81.
+`tidyfs top --format json` emits exactly one `tidyfs.cli.top/v1` document with the selected scan identity and root, optional filter root, and directory rows. Byte counts are exact integers; human-friendly units are confined to the default text output. JSON formatting does not grant cleanup authority, execute actions, or modify indexed filesystem facts. Its source schema is [`schemas/tidyfs-cli-top-v1.schema.json`](schemas/tidyfs-cli-top-v1.schema.json). The v0.7.0 binary predates this interface.
 
 The machine-readable contract is published as [`schemas/tidyfs-cli-adapters-v1.schema.json`](schemas/tidyfs-cli-adapters-v1.schema.json). Additive or breaking changes to that contract must follow its versioning rather than relying on incidental human output.
 
@@ -360,9 +360,19 @@ The deterministic CI quality surface includes:
 
 Linux CI, fuzzing, and release jobs use the exact `runner-tidyfs` JIT runner route. Coverage-guided fuzz campaigns remain scheduled/manual rather than ordinary PR runtime work.
 
+## v0.8.0 release notes (unreleased)
+
+- Long scans report progress on stderr. A failed progress write disables further progress messages for that scan.
+- Human plans can summarize matching indexed siblings. Each candidate retains its own cleanup decision. Scripts that parse plan rows may need adjustment.
+- `adapters --format json` and `top --format json` provide read-only v1 reports. The Linux archive and source-built Nix package install both schemas under `share/tidyfs/schemas/`. No other command gains a machine-output or cleanup contract.
+
+The existing binary distribution pin remains at v0.7.0 until separate promotion. Keep that pin for rollback. Do not rely on the new reports when using the older binary. No new database migration is required for these features.
+
 ## Distribution
 
 `Cargo.toml` is the package/version source of truth. The Linux release workflow verifies the tag/version relationship, builds with locked dependencies, produces deterministic archive contents, generates a SHA-256 checksum, and separates read-only build work from release publication authority.
+
+Creating a tag does not publish assets. See [Linux release checks and approval](docs/nix.md#linux-release-artifact) for the separate manual workflow and verification steps.
 
 For binary-oriented Nix consumption, `distribution/` contains a subflake that fetches the immutable GitHub release asset by cryptographic hash rather than rebuilding the current source tree. This replaces the former separate `ryjen/tidyfs-community` repository while preserving exact release-byte pinning.
 

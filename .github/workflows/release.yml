@@ -6,6 +6,8 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/create-release-tag.yml
       - scripts/package-release.sh
+      - scripts/check-cli-schemas.sh
+      - schemas/**
       - flake.nix
       - flake.lock
       - Cargo.toml
@@ -19,8 +21,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       tag:
@@ -28,14 +28,22 @@ on:
         required: true
         type: string
 
+      commit:
+        description: Full SHA of the qualified main commit
+        required: true
+        type: string
+      confirmation:
+        description: Type PUBLISH RELEASE
+        required: true
+        type: string
+
 permissions:
   actions: read
   contents: read
 
-# PR validation is replaceable; main qualification is keyed by main, while
-# tag/manual publication serializes by bare tag and is never cancelled in progress.
+# Manual publication is serialized separately from replaceable validation.
 concurrency:
-  group: release-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name) }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && 'publication' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
@@ -47,12 +55,29 @@ env:
 jobs:
   verify:
     name: Verify Linux release bundle
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (github.ref == 'refs/heads/main' && inputs.confirmation == 'PUBLISH RELEASE' && inputs.commit == github.sha)
+    outputs:
+      tag_object: ${{ steps.identity.outputs.tag_object }}
     runs-on: runner-tidyfs
     steps:
+      - name: Check exact publication request before checkout
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_SHA: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$CONFIRMATION" = 'PUBLISH RELEASE'
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install pinned Rust toolchain
@@ -75,9 +100,8 @@ jobs:
           '
 
       - name: Verify immutable release source
-        if: >-
-          github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+        id: identity
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           DISPATCH_TAG: ${{ github.event.inputs.tag }}
@@ -85,21 +109,17 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            release_tag="$DISPATCH_TAG"
-          else
-            release_tag="$GITHUB_REF_NAME"
-          fi
-
+          release_tag="$DISPATCH_TAG"
           if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "release tag must match vX.Y.Z: $release_tag" >&2
             exit 1
           fi
 
-          git fetch --force --prune --tags origin main
+          test "$(git cat-file -t "refs/tags/$release_tag")" = tag
+          echo "tag_object=$(git rev-parse "refs/tags/$release_tag")" >> "$GITHUB_OUTPUT"
           tag_commit="$(git rev-parse "refs/tags/${release_tag}^{commit}")"
           head_commit="$(git rev-parse HEAD)"
-          if [[ "$head_commit" != "$tag_commit" ]]; then
+          if [[ "$head_commit" != "$GITHUB_SHA" || "$head_commit" != "$tag_commit" ]]; then
             echo "workflow checkout $head_commit does not match ${release_tag} commit $tag_commit" >&2
             exit 1
           fi
@@ -137,8 +157,6 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             RELEASE_TAG="$DISPATCH_TAG" nix develop .#release --command bash -c 'export PATH="$HOME/.cargo/bin:$PATH"; bash scripts/package-release.sh'
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            RELEASE_TAG="$GITHUB_REF_NAME" nix develop .#release --command bash -c 'export PATH="$HOME/.cargo/bin:$PATH"; bash scripts/package-release.sh'
           else
             version="$(nix develop .#release --command python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
             RELEASE_TAG="v${version}" nix develop .#release --command bash -c 'export PATH="$HOME/.cargo/bin:$PATH"; bash scripts/package-release.sh'
@@ -168,9 +186,12 @@ jobs:
   release:
     name: Publish GitHub release
     if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'PUBLISH RELEASE' && inputs.commit == github.sha
     needs: verify
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
     runs-on: runner-tidyfs
     permissions:
       actions: read
@@ -181,17 +202,6 @@ jobs:
         with:
           name: ${{ env.RELEASE_ARTIFACT_NAME }}
           path: dist
-
-      - name: Resolve release tag
-        shell: bash
-        env:
-          DISPATCH_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "RELEASE_TAG=$DISPATCH_TAG" >> "$GITHUB_ENV"
-          else
-            echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-          fi
 
       # Deliberately source-free: this job consumes only the verified artifact handoff
       # from the read-only verify job and the scoped GitHub release API.
@@ -237,50 +247,52 @@ jobs:
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            let releaseId;
-            try {
-              const release = await github.rest.repos.createRelease({
-                owner,
-                repo,
-                tag_name: tag,
-                name: `tidyfs ${tag}`,
-                draft: true,
-                prerelease: false,
-                generate_release_notes: true,
-              });
-              releaseId = release.data.id;
-
-              for (const [file, contentType] of [
-                [archive, 'application/gzip'],
-                [checksum, 'text/plain'],
-              ]) {
-                const data = fs.readFileSync(file);
-                await github.rest.repos.uploadReleaseAsset({
-                  owner,
-                  repo,
-                  release_id: releaseId,
-                  name: path.basename(file),
-                  data,
-                  headers: {
-                    'content-type': contentType,
-                    'content-length': data.length,
-                  },
-                });
+            const checkIdentity = async () => {
+              const current = await github.rest.git.getRef({owner, repo, ref: 'tags/' + tag});
+              const main = await github.rest.git.getRef({owner, repo, ref: 'heads/main'});
+              if (current.data.object.type !== 'tag' ||
+                  current.data.object.sha !== process.env.TAG_OBJECT ||
+                  main.data.object.sha !== context.sha) {
+                throw new Error('Release identity changed since verification');
               }
+            };
+            await checkIdentity();
+            // A lost response can hide a successful publication. Leave any draft
+            // or completed release for operator inspection, never automatic deletion.
+            const release = await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+              name: `tidyfs ${tag}`,
+              draft: true,
+              prerelease: false,
+              generate_release_notes: true,
+            });
+            const releaseId = release.data.id;
 
-              await github.rest.repos.updateRelease({
+            for (const [file, contentType] of [
+              [archive, 'application/gzip'],
+              [checksum, 'text/plain'],
+            ]) {
+              const data = fs.readFileSync(file);
+              await github.rest.repos.uploadReleaseAsset({
                 owner,
                 repo,
                 release_id: releaseId,
-                draft: false,
+                name: path.basename(file),
+                data,
+                headers: {
+                  'content-type': contentType,
+                  'content-length': data.length,
+                },
               });
-            } catch (error) {
-              if (releaseId) {
-                try {
-                  await github.rest.repos.deleteRelease({ owner, repo, release_id: releaseId });
-                } catch (cleanupError) {
-                  core.warning(`failed to remove draft release ${releaseId}: ${cleanupError.message}`);
-                }
-              }
-              throw error;
             }
+
+            await checkIdentity();
+            await github.rest.repos.updateRelease({
+              owner,
+              repo,
+              release_id: releaseId,
+              draft: false,
+            });
