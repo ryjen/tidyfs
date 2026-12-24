@@ -62,6 +62,18 @@ jobs:
       tag_object: ${{ steps.identity.outputs.tag_object }}
     runs-on: runner-tidyfs
     steps:
+      - name: Check exact publication request before checkout
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_SHA: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$CONFIRMATION" = 'PUBLISH RELEASE'
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -245,52 +257,42 @@ jobs:
               }
             };
             await checkIdentity();
-            let releaseId;
-            try {
-              const release = await github.rest.repos.createRelease({
-                owner,
-                repo,
-                tag_name: tag,
-                target_commitish: context.sha,
-                name: `tidyfs ${tag}`,
-                draft: true,
-                prerelease: false,
-                generate_release_notes: true,
-              });
-              releaseId = release.data.id;
+            // A lost response can hide a successful publication. Leave any draft
+            // or completed release for operator inspection, never automatic deletion.
+            const release = await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+              name: `tidyfs ${tag}`,
+              draft: true,
+              prerelease: false,
+              generate_release_notes: true,
+            });
+            const releaseId = release.data.id;
 
-              for (const [file, contentType] of [
-                [archive, 'application/gzip'],
-                [checksum, 'text/plain'],
-              ]) {
-                const data = fs.readFileSync(file);
-                await github.rest.repos.uploadReleaseAsset({
-                  owner,
-                  repo,
-                  release_id: releaseId,
-                  name: path.basename(file),
-                  data,
-                  headers: {
-                    'content-type': contentType,
-                    'content-length': data.length,
-                  },
-                });
-              }
-
-              await checkIdentity();
-              await github.rest.repos.updateRelease({
+            for (const [file, contentType] of [
+              [archive, 'application/gzip'],
+              [checksum, 'text/plain'],
+            ]) {
+              const data = fs.readFileSync(file);
+              await github.rest.repos.uploadReleaseAsset({
                 owner,
                 repo,
                 release_id: releaseId,
-                draft: false,
+                name: path.basename(file),
+                data,
+                headers: {
+                  'content-type': contentType,
+                  'content-length': data.length,
+                },
               });
-            } catch (error) {
-              if (releaseId) {
-                try {
-                  await github.rest.repos.deleteRelease({ owner, repo, release_id: releaseId });
-                } catch (cleanupError) {
-                  core.warning(`failed to remove draft release ${releaseId}: ${cleanupError.message}`);
-                }
-              }
-              throw error;
             }
+
+            await checkIdentity();
+            await github.rest.repos.updateRelease({
+              owner,
+              repo,
+              release_id: releaseId,
+              draft: false,
+            });

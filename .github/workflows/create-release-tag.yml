@@ -27,6 +27,10 @@ jobs:
     name: Validate and create immutable release tag
     runs-on: runner-tidyfs
     steps:
+      - name: Require exact main ref
+        shell: bash
+        run: test "$GITHUB_REF" = refs/heads/main
+
       - name: Checkout complete repository history without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
