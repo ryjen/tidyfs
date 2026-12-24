@@ -14,7 +14,7 @@ on:
         type: string
 
 permissions:
-  actions: write
+  actions: read
   contents: write
 
 concurrency:
@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   create-tag:
+    if: github.ref == 'refs/heads/main'
     name: Validate and create immutable release tag
     runs-on: runner-tidyfs
     steps:
@@ -154,17 +155,8 @@ jobs:
             -f ref="refs/tags/$TAG" \
             -f sha="$TAG_OBJECT_SHA"
 
-      - name: Dispatch release workflow at immutable tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          nix develop --command gh workflow run release.yml --ref "$TAG" -f tag="$TAG"
-
-      - name: Report release trigger
+      - name: Report tag only
         env:
           TAG: ${{ steps.release.outputs.tag }}
           TARGET_SHA: ${{ steps.release.outputs.target_sha }}
-        run: echo "Created $TAG at $TARGET_SHA and dispatched the release workflow at the immutable tag."
+        run: echo "Created $TAG at $TARGET_SHA. Publication requires separate approval."

@@ -92,6 +92,8 @@ tidyfs-X.Y.Z-x86_64-unknown-linux-musl/
   tidyfs -> bin/tidyfs
   bin/tidyfs
   share/man/man1/tidyfs.1
+  share/tidyfs/schemas/tidyfs-cli-adapters-v1.schema.json
+  share/tidyfs/schemas/tidyfs-cli-top-v1.schema.json
   README.md
   LICENSE-MIT
   LICENSE-APACHE
@@ -99,7 +101,11 @@ tidyfs-X.Y.Z-x86_64-unknown-linux-musl/
 
 The top-level `tidyfs` entry is a compatibility symlink; `bin/tidyfs` is the canonical executable path. Packaging verifies the archive allowlist, checksum, extracted executable mode, symlink target, CLI version, and manual lookup from the extracted artifact.
 
-Every `main` commit receives release-bundle qualification because the deterministic archive metadata is tied to the exact release commit. Creating an immutable release tag therefore requires successful `main`-push CI and Release runs for the exact current `main` SHA. Tag/manual publication revalidates that identity before publishing.
+Every `main` commit receives release-bundle qualification because the deterministic archive metadata is tied to the exact release commit. Creating an immutable release tag therefore requires successful `main`-push CI and Release runs for the exact current `main` SHA. The Create Release Tag workflow on main creates only the annotated tag. Tag pushes do not trigger this revision of the Release workflow.
+
+Publication requires separate authorization. Only after approval, run Release manually on main with the existing tag, the full qualified main commit SHA and the confirmation `PUBLISH RELEASE`. The tag must resolve to that same commit. A moved main or changed tag object blocks publication. Keep main at the qualified revision through publication. Check historical workflow permissions separately before rollout, since these changes cannot disable old workflow revisions.
+
+Both the source package and extracted archive run `bash scripts/check-cli-schemas.sh PREFIX` from the source checkout. It verifies the installed schema bytes and checks JSON from the installed CLI using a temporary database and synthetic scan. The archive layout above applies from v0.8.0. Leave the v0.7.0 distribution metadata unchanged until the new assets have been downloaded and verified. At promotion, update the distribution manifest, assertions, workflow and documentation together, install both schemas and repeat the installed CLI checks before changing consumer pins.
 
 The `.sha256` file is integrity evidence for the release archive. This contract does **not** claim that SLSA provenance or artifact signing is already implemented; those are separate trust-hardening additions if required.
 

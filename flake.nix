@@ -63,19 +63,9 @@
               test "$("$out/bin/tidyfs" --version)" = "tidyfs ${cargoToml.package.version}"
               MANPATH="$out/share/man" man -w tidyfs >/dev/null
 
-              # Exercise the installed machine contract with an empty PATH so no
-              # external adapter preview command is invoked. Adapter inspection
-              # must not initialize or migrate the TidyFS state database.
-              mkdir -p "$TMPDIR/tidyfs-empty-path"
-              adapters_json_path="$TMPDIR/tidyfs-adapters.json"
-              PATH="$TMPDIR/tidyfs-empty-path" "$out/bin/tidyfs" \
-                --db "$TMPDIR/tidyfs-adapters.db" adapters --format json \
-                > "$adapters_json_path"
-              check-jsonschema \
-                --schemafile schemas/tidyfs-cli-adapters-v1.schema.json \
-                "$adapters_json_path"
-              grep -Fq '"schema": "tidyfs.cli.adapters/v1"' "$adapters_json_path"
-              test ! -e "$TMPDIR/tidyfs-adapters.db"
+              install -Dm444 -t "$out/share/tidyfs/schemas" \
+                schemas/tidyfs-cli-adapters-v1.schema.json schemas/tidyfs-cli-top-v1.schema.json
+              bash scripts/check-cli-schemas.sh "$out"
             '';
 
             meta = {
@@ -123,6 +113,7 @@
                 pkgs.cargo
                 pkgs.cargo-audit
                 pkgs.clippy
+                pkgs.check-jsonschema
                 pkgs.coreutils
                 pkgs.diffutils
                 pkgs.gh
@@ -156,6 +147,7 @@
             packages = [
               pkgs.bash
               pkgs.binutils
+              pkgs.check-jsonschema
               pkgs.coreutils
               pkgs.diffutils
               pkgs.gh

@@ -69,6 +69,12 @@ mkdir -p "${bundle_dir}/bin" "${bundle_dir}/share/man/man1"
 cp "${binary}" "${bundle_dir}/bin/${crate_name}"
 ln -s "bin/${crate_name}" "${bundle_dir}/${crate_name}"
 cp "man/${crate_name}.1" "${bundle_dir}/share/man/man1/${crate_name}.1"
+mkdir -p "$bundle_dir/share/tidyfs/schemas"
+for command in adapters top; do
+  file="tidyfs-cli-$command-v1.schema.json"
+  install -m644 "schemas/$file" "$bundle_dir/share/tidyfs/schemas/$file"
+done
+chmod 0755 "$bundle_dir/share/tidyfs" "$bundle_dir/share/tidyfs/schemas"
 cp README.md LICENSE-MIT LICENSE-APACHE "${bundle_dir}/"
 
 # Normalize payload modes explicitly so archive permissions do not depend on
@@ -136,6 +142,10 @@ printf '%s\n' \
   "${bundle}/bin/" \
   "${bundle}/bin/${crate_name}" \
   "${bundle}/share/" \
+  "${bundle}/share/tidyfs/" \
+  "${bundle}/share/tidyfs/schemas/" \
+  "${bundle}/share/tidyfs/schemas/tidyfs-cli-adapters-v1.schema.json" \
+  "${bundle}/share/tidyfs/schemas/tidyfs-cli-top-v1.schema.json" \
   "${bundle}/share/man/" \
   "${bundle}/share/man/man1/" \
   "${bundle}/share/man/man1/${crate_name}.1" | sort > "${expected_contents}"
@@ -166,6 +176,14 @@ test "$(stat -c '%a' "${extracted_bundle}/share/man/man1/${crate_name}.1")" = "6
 env -i PATH=/usr/bin:/bin "${extracted_bundle}/bin/${crate_name}" --version | grep -Fx "${crate_name} ${version}" >/dev/null
 env -i PATH=/usr/bin:/bin "${extracted_bundle}/${crate_name}" --version | grep -Fx "${crate_name} ${version}" >/dev/null
 MANPATH="${extracted_bundle}/share/man" man -w "${crate_name}" >/dev/null
+
+for dir in "$extracted_bundle/share/tidyfs" "$extracted_bundle/share/tidyfs/schemas"; do
+  test "$(stat -c '%a' "$dir")" = 755
+done
+for schema in "$extracted_bundle"/share/tidyfs/schemas/*.json; do
+  test "$(stat -c '%a' "$schema")" = 644
+done
+bash scripts/check-cli-schemas.sh "$extracted_bundle"
 
 echo "verified static portable binary ${binary}"
 echo "verified deterministic artifact permissions ${bundle}"
