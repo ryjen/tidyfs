@@ -64,10 +64,13 @@ Keep pull requests focused and describe:
 - tests added or updated;
 - known limitations and deferred work.
 
-The stable CI checks intended for branch protection are:
+Use these exact job names from the CI workflow when configuring required checks for `main`.
 
 - `Rust quality`
 - `Dependency audit`
-- `AI fuzz harness`
+- `Fuzz harnesses`
+- `Nix flake`
 
-On pull requests, `AI fuzz harness` only performs a deterministic build of the fuzz target. Coverage-guided fuzz execution remains scheduled/manual and is not part of the pull-request branch-protection gate.
+On pull requests, `Fuzz harnesses` builds all maintained fuzz targets. Coverage-guided fuzzing runs on a schedule or by manual dispatch.
+
+The Linux bundle and binary distribution workflows run only on selected pull request paths. Keep those checks out of the requirements for every pull request while the path filters are in place. Release qualification still requires the Linux bundle check on the exact `main` commit.

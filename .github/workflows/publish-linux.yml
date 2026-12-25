@@ -1,0 +1,153 @@
+name: Publish Linux release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vX.Y.Z tag to publish
+        required: true
+        type: string
+
+      commit:
+        description: Full SHA of the qualified main commit
+        required: true
+        type: string
+      confirmation:
+        description: Type PUBLISH RELEASE
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: publish-linux
+  cancel-in-progress: false
+
+env:
+  RELEASE_TARGET: x86_64-unknown-linux-musl
+  RELEASE_ARTIFACT_NAME: tidyfs-linux-release-assets
+
+jobs:
+  verify:
+    if: >-
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      inputs.confirmation == 'PUBLISH RELEASE' && inputs.commit == github.sha
+    uses: ./.github/workflows/qualify-linux.yml
+
+  release:
+    name: Publish GitHub release
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'PUBLISH RELEASE' && inputs.commit == github.sha &&
+      github.run_attempt == '1' && needs.verify.outputs.tag_object != ''
+    needs: verify
+    environment: release
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+    runs-on: runner-tidyfs
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ env.RELEASE_ARTIFACT_NAME }}
+          path: dist
+
+      # Deliberately source-free: this job consumes only the verified artifact handoff
+      # from the read-only verify job and the scoped GitHub release API.
+      - name: Verify handed-off checksum and publish GitHub release
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const path = require('path');
+
+            const tag = process.env.RELEASE_TAG;
+            const target = process.env.RELEASE_TARGET;
+            if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag || '')) {
+              throw new Error(`invalid release tag: ${tag}`);
+            }
+
+            const version = tag.slice(1);
+            const bundle = `tidyfs-${version}-${target}`;
+            const archive = path.join('dist', `${bundle}.tar.gz`);
+            const checksum = `${archive}.sha256`;
+
+            for (const file of [archive, checksum]) {
+              if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+                throw new Error(`release asset is not a regular file: ${file}`);
+              }
+            }
+
+            const checksumLine = fs.readFileSync(checksum, 'utf8').trim();
+            const match = checksumLine.match(/^([0-9a-f]{64})\s+\*?(.+)$/);
+            if (!match || match[2] !== path.basename(archive)) {
+              throw new Error(`invalid checksum manifest: ${checksum}`);
+            }
+
+            const actual = crypto
+              .createHash('sha256')
+              .update(fs.readFileSync(archive))
+              .digest('hex');
+            if (actual !== match[1]) {
+              throw new Error(`checksum mismatch for ${archive}`);
+            }
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const checkIdentity = async () => {
+              const current = await github.rest.git.getRef({owner, repo, ref: 'tags/' + tag});
+              const main = await github.rest.git.getRef({owner, repo, ref: 'heads/main'});
+              if (current.data.object.type !== 'tag' ||
+                  current.data.object.sha !== process.env.TAG_OBJECT ||
+                  main.data.object.sha !== context.sha) {
+                throw new Error('Release identity changed since verification');
+              }
+            };
+            await checkIdentity();
+            // A lost response can hide a successful publication. Leave any draft
+            // or completed release for operator inspection, never automatic deletion.
+            const release = await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+              name: `tidyfs ${tag}`,
+              draft: true,
+              prerelease: false,
+              generate_release_notes: true,
+            });
+            const releaseId = release.data.id;
+
+            for (const [file, contentType] of [
+              [archive, 'application/gzip'],
+              [checksum, 'text/plain'],
+            ]) {
+              const data = fs.readFileSync(file);
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: releaseId,
+                name: path.basename(file),
+                data,
+                headers: {
+                  'content-type': contentType,
+                  'content-length': data.length,
+                },
+              });
+            }
+
+            await checkIdentity();
+            await github.rest.repos.updateRelease({
+              owner,
+              repo,
+              release_id: releaseId,
+              draft: false,
+            });

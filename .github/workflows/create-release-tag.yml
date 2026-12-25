@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   create-tag:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
     name: Validate and create immutable release tag
     runs-on: runner-tidyfs
     steps:
@@ -97,14 +97,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for workflow in ci.yml release.yml; do
+          for workflow in ci.yml qualify-linux.yml; do
             success="$(
               nix develop --command gh api \
-                "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$TARGET_SHA&status=completed&per_page=100" \
-                --jq '[.workflow_runs[] | select(.conclusion == "success" and .event == "push" and .head_branch == "main")] | length > 0'
+                "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$TARGET_SHA&event=push&branch=main&per_page=100" \
+                --jq '(.total_count == (.workflow_runs | length)) and
+                  ([.workflow_runs[] | select(.event == "push" and .head_branch == "main")] |
+                  max_by(.id) | .status == "completed" and .conclusion == "success")'
             )"
             if [[ "$success" != "true" ]]; then
-              echo "no successful main-push $workflow run found for release commit $TARGET_SHA" >&2
+              echo "latest main-push $workflow run missing or not successful for release commit $TARGET_SHA" >&2
               exit 1
             fi
           done
