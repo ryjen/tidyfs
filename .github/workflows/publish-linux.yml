@@ -103,6 +103,21 @@ jobs:
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const checkIdentity = async () => {
+              // Approval and asset uploads can outlast a rerun on the same SHA.
+              for (const workflow_id of ['ci.yml', 'qualify-linux.yml']) {
+                const {data} = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id, head_sha: context.sha,
+                  branch: 'main', event: 'push', per_page: 100,
+                });
+                const runs = data.workflow_runs;
+                const latest = runs.sort((a, b) => b.id - a.id)[0];
+                if (runs.length !== data.total_count || !latest ||
+                    latest.head_sha !== context.sha || latest.event !== 'push' ||
+                    latest.head_branch !== 'main' || latest.status !== 'completed' ||
+                    latest.conclusion !== 'success') {
+                  throw new Error('Release qualification failed for ' + workflow_id);
+                }
+              }
               const current = await github.rest.git.getRef({owner, repo, ref: 'tags/' + tag});
               const main = await github.rest.git.getRef({owner, repo, ref: 'heads/main'});
               if (current.data.object.type !== 'tag' ||
